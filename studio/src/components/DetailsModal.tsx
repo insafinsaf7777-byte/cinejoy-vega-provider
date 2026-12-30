@@ -348,7 +348,7 @@ export function DetailsModal({ post, onClose }: DetailsModalProps) {
                 {streamData && (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <p className="p-3.5 self-start rounded-lg border border-white/[0.08] bg-[#111418] text-xs leading-relaxed text-[#B0B7C4]">
-                      Playback is not available: this provider has no video source.
+                      Only public-domain titles can be played in Vega.
                     </p>
 
                     <div className="space-y-3">

@@ -36,7 +36,7 @@ export function OverviewTab({
         <div className="lg:col-span-8 flex flex-col justify-between p-8 rounded-xl bg-[#101215] border border-white/[0.08]">
           <div className="space-y-5">
             <p className="text-xs font-medium text-[#95FF50]">
-              Vega Provider · Version {providerEntry?.version || "1.0.1"}
+              Vega Provider · Version {providerEntry?.version || "1.1.0"}
             </p>
             <h1
               className="font-display text-3xl sm:text-4xl lg:text-5xl font-semibold text-[#F2F4F7] tracking-tight leading-[1.08]"
@@ -45,8 +45,8 @@ export function OverviewTab({
               Complete Cinejoy Provider Package for Vega
             </h1>
             <p className="text-[15px] leading-relaxed text-[#B0B7C4] max-w-2xl">
-              Built with the exact original logo from cinejoy.pk, 10 primary catalog feeds, 41 movie
-              and TV genre feeds, ranked movie and series search, full episode metadata, subtitle lookup, and CommonJS bundles compiled for Vega. Playback is not included.
+              Built with the exact original logo from cinejoy.pk, 11 primary catalog feeds, 41 movie
+              and TV genre feeds, ranked movie and series search, full episode metadata, subtitle lookup, and CommonJS bundles compiled for Vega. Public-domain films play from the Internet Archive.
             </p>
           </div>
 
@@ -145,14 +145,14 @@ export function OverviewTab({
         <div className="p-6">
           <p className="text-xs text-[#9AA2B1]">Catalog &amp; Genre Feeds</p>
           <p className="font-display text-3xl font-semibold text-[#F2F4F7] mt-1.5 tabular-nums">
-            51
+            52
           </p>
-          <p className="text-xs text-[#8E96A4] mt-1">10 primary · 41 genres</p>
+          <p className="text-xs text-[#8E96A4] mt-1">11 primary · 41 genres</p>
         </div>
         <div className="p-6">
           <p className="text-xs text-[#9AA2B1]">Playback</p>
-          <p className="font-display text-3xl font-semibold text-[#F2F4F7] mt-1.5">None</p>
-          <p className="text-xs text-[#8E96A4] mt-1">No video source configured</p>
+          <p className="font-display text-3xl font-semibold text-[#F2F4F7] mt-1.5">Free films</p>
+          <p className="text-xs text-[#8E96A4] mt-1">Public-domain titles only</p>
         </div>
         <div className="p-6">
           <p className="text-xs text-[#9AA2B1]">Live Validation</p>

@@ -1,5 +1,6 @@
 import { Post, ProviderContext } from "../types";
 import { throwProviderError } from "../providerErrors";
+import { publicDomainMovies } from "./publicDomain";
 
 const CINEMETA_BASE = "https://v3-cinemeta.strem.io";
 const PAGE_SIZE = 50;
@@ -135,6 +136,14 @@ export const getPosts = async function ({
   signal?: AbortSignal;
   providerContext: ProviderContext;
 }): Promise<Post[]> {
+  if (filter === "/public-domain") {
+    const start = Math.max(0, (page - 1) * PAGE_SIZE);
+    return publicDomainMovies
+      .slice(start, start + PAGE_SIZE)
+      .map(([id, name, year]) => mapCinemetaItemToPost({ id, name, type: "movie", year: year || undefined }))
+      .filter((post): post is Post => post !== null);
+  }
+
   try {
     const [, rawQuery] = filter.split("?");
     const params = new URLSearchParams(rawQuery || "");

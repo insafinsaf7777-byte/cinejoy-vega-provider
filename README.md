@@ -2,8 +2,9 @@
 
 Catalog, search and metadata provider for the Vega app, with the original Cinejoy logo.
 
-**Playback is not included.** Browsing, search, details, seasons and episodes work. Pressing play shows
-"no video source is configured". The old code asked `api2.wing.st/source/...`, which returns 404 on every server.
+**Playback covers public-domain titles only.** They stream as MP4 from the Internet Archive and are listed in the
+"Free to Watch (Public Domain)" row. The list comes from Wikidata's copyright status, which can differ by country.
+Other titles show "no authorized video source". Refresh the list with `npm run update:public-domain`.
 
 ## Structure
 
@@ -60,4 +61,4 @@ Test website: `cd studio && npm install && npm run dev`, then open http://localh
 
 ## Data sources
 - Catalog, search, metadata: `v3-cinemeta.strem.io`
-- Subtitle lookup: `subs.wing.st` (tested, but not shown in Vega while there is no playback)
+- Subtitle lookup: `subs.wing.st` (attached to playable titles)

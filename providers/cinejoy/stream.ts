@@ -1,4 +1,6 @@
 import { ProviderContext, Stream, TextTracks } from "../types";
+import { throwProviderError } from "../providerErrors";
+import { publicDomainMovies, publicDomainSeries } from "./publicDomain";
 
 const CINEJOY_ORIGIN = "https://cinejoy.pk";
 const SUBTITLES_ENDPOINT = "https://subs.wing.st/subtitles";
@@ -66,17 +68,153 @@ export async function fetchSubtitles(
   }
 }
 
+const ARCHIVE = "https://archive.org";
+const CINEMETA_BASE = "https://v3-cinemeta.strem.io";
+
+interface StreamPayload {
+  title?: string;
+  imdbId?: string;
+  tmdbId?: string;
+  type?: string;
+  season?: string;
+  episode?: string;
+}
+
+interface ArchiveFile {
+  name?: string;
+  height?: string;
+  length?: string;
+  private?: string;
+}
+
+function parsePayload(link: string): StreamPayload {
+  try {
+    const parsed = JSON.parse(link);
+    if (parsed && typeof parsed === "object") return parsed;
+  } catch {
+    // Not JSON: accept a plain IMDb ID or a metadata URL.
+  }
+  const imdb = link.match(/tt\d+/);
+  return imdb ? { imdbId: imdb[0] } : {};
+}
+
+const words = (text: string) =>
+  text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+
+/** Archive lengths are either seconds ("4714.31") or "h:mm:ss". */
+function toSeconds(length?: string): number {
+  return (length || "").split(":").reduce((total, part) => total * 60 + (Number(part) || 0), 0);
+}
+
+function streamType(name: string): "mp4" | "m3u8" | null {
+  if (/\.mp4$/i.test(name)) return "mp4";
+  if (/\.m3u8$/i.test(name)) return "m3u8";
+  return null;
+}
+
+const fileUrl = (id: string, name: string) =>
+  `${ARCHIVE}/download/${id}/${name.split("/").map(encodeURIComponent).join("/")}`;
+
+async function resolveArchiveItem(
+  id: string,
+  matchTitle: string,
+  providerContext: ProviderContext,
+  signal?: AbortSignal
+): Promise<Stream[]> {
+  const res = await providerContext.axios.get(`${ARCHIVE}/metadata/${id}`, { timeout: 15000, signal });
+  const meta = res.data?.metadata;
+  const files: ArchiveFile[] = Array.isArray(res.data?.files) ? res.data.files : [];
+  if (!meta || res.data?.is_dark || meta["access-restricted-item"] === "true") return [];
+
+  // The upload must name the requested film or episode.
+  if (!words(`${id} ${meta.title || ""}`).includes(words(matchTitle))) return [];
+
+  const videos = files
+    .filter((f) => f.name && f.private !== "true" && streamType(f.name) && !/trailer|sample|colou?ri[sz]ed/i.test(f.name))
+    .map((f) => ({ name: f.name as string, height: Number(f.height) || 0, seconds: toSeconds(f.length) }));
+  const longest = Math.max(0, ...videos.map((v) => v.seconds));
+  // Several long files are versions of the film; shorter ones are clips or parts.
+  const full = videos.filter((v) => v.seconds >= longest * 0.9).sort((a, b) => b.height - a.height);
+
+  const own: TextTracks = files
+    .filter((f) => f.name && f.private !== "true" && /\.(srt|vtt)$/i.test(f.name))
+    .map((f) => ({
+      title: f.name as string,
+      language: "en",
+      type: /\.vtt$/i.test(f.name as string) ? "text/vtt" : "application/x-subrip",
+      uri: fileUrl(id, f.name as string),
+    }));
+
+  return full.slice(0, 3).map((v) => ({
+    server: `Internet Archive${v.height ? ` ${v.height}p` : ""}`,
+    link: fileUrl(id, v.name),
+    type: streamType(v.name) as string,
+    ...(v.height ? { quality: String(v.height) } : {}),
+    ...(own.length ? { subtitles: own } : {}),
+  }));
+}
+
 /**
- * Playback is not implemented. The previous version requested
- * api2.wing.st/source/{server}/..., which does not exist (404 on every server).
- * Vega shows this message instead of a silent empty source list.
+ * Plays only titles recorded as public domain, from the Internet Archive.
+ * Everything else reports that no authorized source exists.
  */
-export const getStream = async function (_params: {
+export const getStream = async function ({
+  link,
+  type,
+  signal,
+  providerContext,
+}: {
   link: string;
   type: string;
   signal?: AbortSignal;
   providerContext: ProviderContext;
   isDownload?: boolean;
 }): Promise<Stream[]> {
-  throw new Error("Cinejoy: no video source is configured. Browsing and search only.");
+  const payload = parsePayload(link);
+  const isMovie = (payload.type || type) !== "series";
+  const entry = (isMovie ? publicDomainMovies : publicDomainSeries).find((e) => e[0] === payload.imdbId);
+  if (!entry) {
+    throw new Error(
+      "Cinejoy: no authorized video source for this title. Only public-domain titles can be played; see the Free to Watch row."
+    );
+  }
+
+  let matchTitle = entry[1];
+  if (!isMovie) {
+    try {
+      const res = await providerContext.axios.get(`${CINEMETA_BASE}/meta/series/${entry[0]}.json`, { timeout: 12000, signal });
+      const video = (res.data?.meta?.videos || []).find(
+        (v: any) => String(v.season) === String(payload.season) && String(v.episode ?? v.number) === String(payload.episode)
+      );
+      matchTitle = video?.name || "";
+    } catch (err) {
+      throwProviderError("Cinejoy", "episode lookup", err);
+    }
+    if (!words(matchTitle)) throw new Error("Cinejoy: this episode could not be identified.");
+  }
+
+  const results = await Promise.allSettled(
+    entry[3].slice(0, 5).map((id) => resolveArchiveItem(id, matchTitle, providerContext, signal))
+  );
+  const streams: Stream[] = [];
+  for (const r of results) if (r.status === "fulfilled") streams.push(...r.value);
+
+  if (streams.length === 0) {
+    const failed = results.find((r) => r.status === "rejected") as PromiseRejectedResult | undefined;
+    if (failed) throwProviderError("Cinejoy", "Internet Archive lookup", failed.reason);
+    throw new Error("Cinejoy: the public-domain copy of this title is not available right now.");
+  }
+
+  streams.sort((a, b) => Number(b.quality || 0) - Number(a.quality || 0));
+  const extra = payload.tmdbId
+    ? await fetchSubtitles(
+        { tmdbId: String(payload.tmdbId), isMovie, season: payload.season, episode: payload.episode },
+        providerContext,
+        signal
+      )
+    : [];
+  return streams.map((s) => {
+    const subtitles = [...(s.subtitles || []), ...extra];
+    return subtitles.length ? { ...s, subtitles } : s;
+  });
 };

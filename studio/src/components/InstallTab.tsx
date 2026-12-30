@@ -17,7 +17,7 @@ export function InstallTab({ packageInfo }: InstallTabProps) {
       {
         display_name: "Cinejoy",
         value: "cinejoy",
-        version: "1.0.1",
+        version: "1.1.0",
         icon: "https://cinejoy.pk/pwa-512.png",
         type: "global",
         disabled: false,
@@ -131,7 +131,7 @@ npm run build
 npm run validate`}
         </pre>
         <p className="text-xs leading-relaxed text-[#9AA2B1]">
-          Playback is not included: this provider has no video source. Catalog, search, metadata and subtitle lookup are tested live.
+          Playback covers public-domain titles only. Catalog, search, metadata and subtitle lookup are tested live.
         </p>
       </section>
     </div>

@@ -2,6 +2,10 @@ import { Catalog } from "../types";
 
 export const catalog: Catalog[] = [
   {
+    title: "Free to Watch (Public Domain)",
+    filter: "/public-domain",
+  },
+  {
     title: "Featured Movies",
     filter: "/catalog/movie/imdbRating",
     hero: true,

@@ -209,15 +209,41 @@ async function runTests() {
     return `${subs.length} tracks for Breaking Bad S1E1`;
   });
 
-  await check("Playback reports that no source is configured", async () => {
+  const play = async (link, type) => {
     const { getStream } = require(path.join(rootDir, "dist", "cinejoy", "stream.js"));
-    try {
-      await getStream({ link: "{}", type: "movie", providerContext });
-    } catch (e) {
-      if (/no video source/.test(e.message)) return "NOT PLAYABLE: getStream has no video source (expected)";
-      throw e;
+    return getStream({ link: JSON.stringify(link), type, providerContext });
+  };
+  const confirmVideo = async (stream) => {
+    const res = await axios.get(stream.link, { headers: { Range: "bytes=0-1023" }, responseType: "arraybuffer", timeout: 30000 });
+    if (Buffer.from(res.data).toString("latin1", 4, 8) !== "ftyp") throw new Error(`Not an MP4: ${stream.link}`);
+  };
+
+  await check("Public-domain films resolve to real MP4 video", async () => {
+    const found = [];
+    for (const imdbId of ["tt0063350", "tt0017925", "tt0017136"]) {
+      const streams = await play({ imdbId, type: "movie" }, "movie");
+      await confirmVideo(streams[0]);
+      found.push(`${imdbId}: ${streams.length}`);
     }
-    throw new Error("getStream should report that playback is unavailable");
+    return found.join(", ");
+  });
+
+  await check("Public-domain TV episode resolves, other episodes do not", async () => {
+    const streams = await play({ imdbId: "tt0043238", type: "series", season: "1", episode: "1" }, "series");
+    await confirmVideo(streams[0]);
+    let wrong = true;
+    try { await play({ imdbId: "tt0043238", type: "series", season: "1", episode: "2" }, "series"); } catch { wrong = false; }
+    if (wrong) throw new Error("Episode 2 returned episode 1's video");
+    return streams[0].link;
+  });
+
+  await check("Titles without an authorized source give a clear error", async () => {
+    for (const [link, type] of [[{ imdbId: "tt1375666", type: "movie" }, "movie"], [{ imdbId: "tt0903747", type: "series", season: "1", episode: "1" }, "series"]]) {
+      let message = "";
+      try { await play(link, type); } catch (e) { message = e.message; }
+      if (!/no authorized video source/.test(message)) throw new Error(`Unexpected: ${message}`);
+    }
+    return "Inception and Breaking Bad are refused";
   });
 
   const failed = results.filter((r) => !r.passed).length;
