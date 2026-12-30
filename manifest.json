@@ -1,0 +1,11 @@
+[
+  {
+    "display_name": "Cinejoy",
+    "value": "cinejoy",
+    "version": "1.0.1",
+    "icon": "https://cinejoy.pk/pwa-512.png",
+    "type": "global",
+    "disabled": false,
+    "hasSettings": false
+  }
+]
