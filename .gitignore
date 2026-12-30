@@ -1,0 +1,5 @@
+# dist/ must be committed: Vega downloads dist/cinejoy/*.js from GitHub.
+node_modules/
+.DS_Store
+*.log
+.env

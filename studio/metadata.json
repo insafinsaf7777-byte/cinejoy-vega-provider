@@ -1,0 +1,6 @@
+{
+  "name": "Cinejoy Vega Provider",
+  "description": "Cinejoy provider for Vega: catalog, search and metadata, with a live test site.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

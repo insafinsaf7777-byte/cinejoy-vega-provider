@@ -1,0 +1,24 @@
+{
+  "name": "cinejoy-vega-provider",
+  "version": "1.0.1",
+  "description": "Vega Provider for Cinejoy: catalog, search and metadata",
+  "license": "ISC",
+  "type": "commonjs",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "validate": "node scripts/validate.mjs",
+    "test": "npm run typecheck && npm run build && npm run validate"
+  },
+  "dependencies": {
+    "axios": "^1.10.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.3"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/insafinsaf7777-byte/cinejoy-vega-provider.git"
+  }
+}
