@@ -36,7 +36,7 @@ export function OverviewTab({
         <div className="lg:col-span-8 flex flex-col justify-between p-8 rounded-xl bg-[#101215] border border-white/[0.08]">
           <div className="space-y-5">
             <p className="text-xs font-medium text-[#95FF50]">
-              Vega Provider · Version {providerEntry?.version || "1.1.1"}
+              Vega Provider · Version {providerEntry?.version || "1.1.2"}
             </p>
             <h1
               className="font-display text-3xl sm:text-4xl lg:text-5xl font-semibold text-[#F2F4F7] tracking-tight leading-[1.08]"

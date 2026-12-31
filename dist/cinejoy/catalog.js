@@ -1,5 +1,5 @@
 // @vega-provider cinejoy
-// @vega-version 1.1.1
+// @vega-version 1.1.2
 "use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;

@@ -17,7 +17,7 @@ export function InstallTab({ packageInfo }: InstallTabProps) {
       {
         display_name: "Cinejoy",
         value: "cinejoy",
-        version: "1.1.1",
+        version: "1.1.2",
         icon: "https://cinejoy.pk/pwa-512.png",
         type: "global",
         disabled: false,

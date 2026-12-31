@@ -1,5 +1,5 @@
 // @vega-provider cinejoy
-// @vega-version 1.1.1
+// @vega-version 1.1.2
 "use strict";
 var __defProp = Object.defineProperty;
 var __defProps = Object.defineProperties;
@@ -1819,6 +1819,63 @@ function fetchSubtitles(params, providerContext, signal) {
 __name(fetchSubtitles, "fetchSubtitles");
 var ARCHIVE = "https://archive.org";
 var CINEMETA_BASE = "https://v3-cinemeta.strem.io";
+function hasPublicDomainLicense(value) {
+  const licenses = Array.isArray(value) ? value : [value];
+  return licenses.some(
+    (license) => typeof license === "string" && /^https?:\/\/creativecommons\.org\/publicdomain\/(?:mark|zero)\/1\.0\/?$/i.test(license.trim())
+  );
+}
+__name(hasPublicDomainLicense, "hasPublicDomainLicense");
+function getHeader(headers, name) {
+  const key = Object.keys(headers || {}).find((candidate) => candidate.toLowerCase() === name.toLowerCase());
+  return key ? String(headers[key] || "") : "";
+}
+__name(getHeader, "getHeader");
+function getBytes(data) {
+  if (typeof data === "string") return Uint8Array.from(data, (char) => char.charCodeAt(0) & 255);
+  if (data instanceof Uint8Array) return data;
+  if (data instanceof ArrayBuffer) return new Uint8Array(data);
+  return null;
+}
+__name(getBytes, "getBytes");
+function isMp4Response(response) {
+  if (response.status !== 206) return false;
+  const range = getHeader(response.headers, "content-range").match(/^bytes 0-(\d+)\/(\d+|\*)$/i);
+  if (!range) return false;
+  const contentType = getHeader(response.headers, "content-type").toLowerCase();
+  if (!contentType.includes("video/mp4") && !contentType.includes("application/octet-stream")) return false;
+  const bytes = getBytes(response.data);
+  if (!bytes || bytes.byteLength < 8 || bytes.byteLength !== Number(range[1]) + 1) return false;
+  if (range[2] !== "*" && Number(range[2]) <= Number(range[1])) return false;
+  const brand = String.fromCharCode(bytes[4], bytes[5], bytes[6], bytes[7]);
+  return brand === "ftyp" || brand === "styp";
+}
+__name(isMp4Response, "isMp4Response");
+function isHlsResponse(response) {
+  if (response.status !== 200 && response.status !== 206) return false;
+  const bytes = getBytes(response.data);
+  if (!bytes || bytes.byteLength === 0 || bytes.byteLength > 16384) return false;
+  const playlist = Array.from(bytes, (byte) => String.fromCharCode(byte)).join("").replace(/^\uFEFF/, "").trimStart();
+  if (!playlist.startsWith("#EXTM3U")) return false;
+  const contentType = getHeader(response.headers, "content-type").toLowerCase();
+  return contentType.includes("mpegurl") || contentType.includes("vnd.apple.mpegurl") || contentType.includes("text/plain");
+}
+__name(isHlsResponse, "isHlsResponse");
+function isPlayableArchiveFile(id, name, providerContext, signal) {
+  return __async(this, null, function* () {
+    const type = streamType(name);
+    if (!type) return false;
+    const response = yield providerContext.axios.get(fileUrl(id, name), {
+      headers: { Range: "bytes=0-4095" },
+      responseType: type === "mp4" ? "arraybuffer" : "text",
+      timeout: 15e3,
+      maxContentLength: 16384,
+      signal
+    });
+    return type === "mp4" ? isMp4Response(response) : isHlsResponse(response);
+  });
+}
+__name(isPlayableArchiveFile, "isPlayableArchiveFile");
 function parsePayload(link) {
   try {
     const parsed = JSON.parse(link);
@@ -1843,22 +1900,34 @@ __name(streamType, "streamType");
 var fileUrl = /* @__PURE__ */ __name((id, name) => `${ARCHIVE}/download/${id}/${name.split("/").map(encodeURIComponent).join("/")}`, "fileUrl");
 function resolveArchiveItem(id, matchTitle, providerContext, signal) {
   return __async(this, null, function* () {
-    var _a, _b, _c;
+    var _a, _b, _c, _d, _e;
     const res = yield providerContext.axios.get(`${ARCHIVE}/metadata/${id}`, { timeout: 15e3, signal });
     const meta = (_a = res.data) == null ? void 0 : _a.metadata;
     const files = Array.isArray((_b = res.data) == null ? void 0 : _b.files) ? res.data.files : [];
     if (!meta || ((_c = res.data) == null ? void 0 : _c.is_dark) || meta["access-restricted-item"] === "true") return [];
+    if (String(meta.mediatype || ((_d = res.data) == null ? void 0 : _d.mediatype) || "").toLowerCase() !== "movies") return [];
+    if (!hasPublicDomainLicense(meta.licenseurl || ((_e = res.data) == null ? void 0 : _e.licenseurl))) return [];
     if (!words(`${id} ${meta.title || ""}`).includes(words(matchTitle))) return [];
-    const videos = files.filter((f) => f.name && f.private !== "true" && streamType(f.name) && !/trailer|sample|colou?ri[sz]ed/i.test(f.name)).map((f) => ({ name: f.name, height: Number(f.height) || 0, seconds: toSeconds(f.length) }));
-    const longest = Math.max(0, ...videos.map((v) => v.seconds));
-    const full = videos.filter((v) => v.seconds >= longest * 0.9).sort((a, b) => b.height - a.height);
+    const candidates = files.filter((f) => f.name && f.private !== "true" && streamType(f.name) && !/trailer|sample|colou?ri[sz]ed/i.test(f.name)).map((f) => ({ name: f.name, height: Number(f.height) || 0, seconds: toSeconds(f.length) }));
+    const longest = Math.max(0, ...candidates.map((v) => v.seconds));
+    const full = candidates.filter((v) => v.seconds >= longest * 0.9).sort((a, b) => b.height - a.height);
+    const verified = [];
+    let probeError;
+    for (const candidate of full) {
+      try {
+        if (yield isPlayableArchiveFile(id, candidate.name, providerContext, signal)) verified.push(candidate);
+      } catch (error) {
+        probeError != null ? probeError : probeError = error;
+      }
+    }
+    if (verified.length === 0 && probeError) throw probeError;
     const own = files.filter((f) => f.name && f.private !== "true" && /\.(srt|vtt)$/i.test(f.name)).map((f) => ({
       title: f.name,
       language: "en",
       type: /\.vtt$/i.test(f.name) ? "text/vtt" : "application/x-subrip",
       uri: fileUrl(id, f.name)
     }));
-    return full.slice(0, 3).map((v) => __spreadValues(__spreadValues({
+    return verified.slice(0, 3).map((v) => __spreadValues(__spreadValues({
       server: `Internet Archive${v.height ? ` ${v.height}p` : ""}`,
       link: fileUrl(id, v.name),
       type: streamType(v.name)

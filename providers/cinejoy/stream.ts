@@ -87,6 +87,72 @@ interface ArchiveFile {
   private?: string;
 }
 
+function hasPublicDomainLicense(value: unknown): boolean {
+  const licenses = Array.isArray(value) ? value : [value];
+  return licenses.some(
+    (license) =>
+      typeof license === "string" &&
+      /^https?:\/\/creativecommons\.org\/publicdomain\/(?:mark|zero)\/1\.0\/?$/i.test(license.trim())
+  );
+}
+
+function getHeader(headers: Record<string, any>, name: string): string {
+  const key = Object.keys(headers || {}).find((candidate) => candidate.toLowerCase() === name.toLowerCase());
+  return key ? String(headers[key] || "") : "";
+}
+
+function getBytes(data: unknown): Uint8Array | null {
+  if (typeof data === "string") return Uint8Array.from(data, (char) => char.charCodeAt(0) & 0xff);
+  if (data instanceof Uint8Array) return data;
+  if (data instanceof ArrayBuffer) return new Uint8Array(data);
+  return null;
+}
+
+function isMp4Response(response: { status: number; headers: Record<string, any>; data: unknown }): boolean {
+  if (response.status !== 206) return false;
+  const range = getHeader(response.headers, "content-range").match(/^bytes 0-(\d+)\/(\d+|\*)$/i);
+  if (!range) return false;
+  const contentType = getHeader(response.headers, "content-type").toLowerCase();
+  if (!contentType.includes("video/mp4") && !contentType.includes("application/octet-stream")) return false;
+  const bytes = getBytes(response.data);
+  if (!bytes || bytes.byteLength < 8 || bytes.byteLength !== Number(range[1]) + 1) return false;
+  if (range[2] !== "*" && Number(range[2]) <= Number(range[1])) return false;
+  const brand = String.fromCharCode(bytes[4], bytes[5], bytes[6], bytes[7]);
+  return brand === "ftyp" || brand === "styp";
+}
+
+function isHlsResponse(response: { status: number; headers: Record<string, any>; data: unknown }): boolean {
+  if (response.status !== 200 && response.status !== 206) return false;
+  const bytes = getBytes(response.data);
+  if (!bytes || bytes.byteLength === 0 || bytes.byteLength > 16384) return false;
+  const playlist = Array.from(bytes, (byte) => String.fromCharCode(byte)).join("").replace(/^\uFEFF/, "").trimStart();
+  if (!playlist.startsWith("#EXTM3U")) return false;
+  const contentType = getHeader(response.headers, "content-type").toLowerCase();
+  return (
+    contentType.includes("mpegurl") ||
+    contentType.includes("vnd.apple.mpegurl") ||
+    contentType.includes("text/plain")
+  );
+}
+
+async function isPlayableArchiveFile(
+  id: string,
+  name: string,
+  providerContext: ProviderContext,
+  signal?: AbortSignal
+): Promise<boolean> {
+  const type = streamType(name);
+  if (!type) return false;
+  const response = await providerContext.axios.get(fileUrl(id, name), {
+    headers: { Range: "bytes=0-4095" },
+    responseType: type === "mp4" ? "arraybuffer" : "text",
+    timeout: 15000,
+    maxContentLength: 16384,
+    signal,
+  });
+  return type === "mp4" ? isMp4Response(response) : isHlsResponse(response);
+}
+
 function parsePayload(link: string): StreamPayload {
   try {
     const parsed = JSON.parse(link);
@@ -125,16 +191,28 @@ async function resolveArchiveItem(
   const meta = res.data?.metadata;
   const files: ArchiveFile[] = Array.isArray(res.data?.files) ? res.data.files : [];
   if (!meta || res.data?.is_dark || meta["access-restricted-item"] === "true") return [];
+  if (String(meta.mediatype || res.data?.mediatype || "").toLowerCase() !== "movies") return [];
+  if (!hasPublicDomainLicense(meta.licenseurl || res.data?.licenseurl)) return [];
 
   // The upload must name the requested film or episode.
   if (!words(`${id} ${meta.title || ""}`).includes(words(matchTitle))) return [];
 
-  const videos = files
+  const candidates = files
     .filter((f) => f.name && f.private !== "true" && streamType(f.name) && !/trailer|sample|colou?ri[sz]ed/i.test(f.name))
     .map((f) => ({ name: f.name as string, height: Number(f.height) || 0, seconds: toSeconds(f.length) }));
-  const longest = Math.max(0, ...videos.map((v) => v.seconds));
+  const longest = Math.max(0, ...candidates.map((v) => v.seconds));
   // Several long files are versions of the film; shorter ones are clips or parts.
-  const full = videos.filter((v) => v.seconds >= longest * 0.9).sort((a, b) => b.height - a.height);
+  const full = candidates.filter((v) => v.seconds >= longest * 0.9).sort((a, b) => b.height - a.height);
+  const verified: typeof full = [];
+  let probeError: unknown;
+  for (const candidate of full) {
+    try {
+      if (await isPlayableArchiveFile(id, candidate.name, providerContext, signal)) verified.push(candidate);
+    } catch (error) {
+      probeError ??= error;
+    }
+  }
+  if (verified.length === 0 && probeError) throw probeError;
 
   const own: TextTracks = files
     .filter((f) => f.name && f.private !== "true" && /\.(srt|vtt)$/i.test(f.name))
@@ -145,7 +223,7 @@ async function resolveArchiveItem(
       uri: fileUrl(id, f.name as string),
     }));
 
-  return full.slice(0, 3).map((v) => ({
+  return verified.slice(0, 3).map((v) => ({
     server: `Internet Archive${v.height ? ` ${v.height}p` : ""}`,
     link: fileUrl(id, v.name),
     type: streamType(v.name) as string,

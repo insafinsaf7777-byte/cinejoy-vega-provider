@@ -2,9 +2,12 @@
 
 Catalog, search and metadata provider for the Vega app, with the original Cinejoy logo.
 
-**Playback covers public-domain titles only.** They stream as MP4 from the Internet Archive and are listed in the
-"Free to Watch (Public Domain)" row. The list comes from Wikidata's copyright status, which can differ by country.
-Other titles show "no authorized video source". Refresh the list with `npm run update:public-domain`.
+**Playback is limited to public-domain Internet Archive items.** The curated list comes from Wikidata's copyright
+status, which can differ by country. Before returning a source, the provider checks the Archive item's official
+metadata for movie media type and a Public Domain Mark or CC0 license, then probes the listed media URL and validates
+the response as an MP4 byte range or an HLS playlist. A title in the curated list is only a candidate; an item with
+missing/mismatched rights metadata or unavailable media is not returned as playable. Other titles show
+"no authorized video source". Refresh the candidate list with `npm run update:public-domain`.
 
 ## Structure
 
@@ -47,11 +50,18 @@ Keep the `refs/heads/` part: Vega rejects the shorter `/main/manifest.json` form
 **Settings > Provider Manager > Available Providers > Add Provider Source**, then paste the repository
 address or the manifest address, and install Cinejoy.
 
+Use the raw manifest URL above for a directly fetchable manifest. AI Studio preview hostnames (for example
+`ais-dev-*.run.app`), shortened personal hostnames, and Google redirect URLs are not provider endpoints and may
+return 404 or HTML instead of the JSON manifest. The provider manifest is a raw JSON array at the repository root.
+
 ## Rebuild
 
 ```bash
 npm install
-npm test        # type check, build, live tests
+npm run typecheck
+npm run build
+npm run test:unit  # mocked source authorization and media-response checks
+npm run validate   # includes live network checks
 ```
 
 After any change, raise `version` in `manifest.json`, rebuild, and upload `manifest.json` and `dist`
