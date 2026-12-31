@@ -1,6 +1,6 @@
 {
   "name": "cinejoy-vega-provider",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Vega Provider for Cinejoy: catalog, search and metadata",
   "license": "ISC",
   "type": "commonjs",
