@@ -76,6 +76,7 @@ interface StreamPayload {
   imdbId?: string;
   tmdbId?: string;
   type?: string;
+  year?: string | number;
   season?: string;
   episode?: string;
 }
@@ -178,6 +179,47 @@ function streamType(name: string): "mp4" | "m3u8" | null {
   return null;
 }
 
+function normalizeArchiveTitle(value: string): string {
+  return words(
+    value
+      .replace(/\b(?:18|19|20)\d{2}\b/g, " ")
+      .replace(/\b(?:480|720|1080|2160)p\b/gi, " ")
+      .replace(/\b(?:full\s+)?movie\b/gi, " ")
+  );
+}
+
+function parseYear(value: unknown): number | undefined {
+  const match = String(value || "").match(/\b(?:18|19|20)\d{2}\b/);
+  return match ? Number(match[0]) : undefined;
+}
+
+async function findArchiveItems(
+  title: string,
+  providerContext: ProviderContext,
+  signal?: AbortSignal
+): Promise<string[]> {
+  const safeTitle = title.replace(/["\\]/g, " ").trim();
+  const query = `title:"${safeTitle}" AND mediatype:movies`;
+  const params = new URLSearchParams({
+    q: query,
+    "fl[]": "identifier",
+    rows: "10",
+    page: "1",
+    output: "json",
+  });
+  const response = await providerContext.axios.get(`${ARCHIVE}/advancedsearch.php?${params.toString()}`, {
+    timeout: 12000,
+    signal,
+  });
+  const docs = response.data?.response?.docs;
+  if (!Array.isArray(docs)) return [];
+  return [...new Set(
+    docs
+      .map((item: any) => item?.identifier)
+      .filter((id: unknown): id is string => typeof id === "string" && /^[A-Za-z0-9._-]+$/.test(id))
+  )].slice(0, 10);
+}
+
 const fileUrl = (id: string, name: string) =>
   `${ARCHIVE}/download/${id}/${name.split("/").map(encodeURIComponent).join("/")}`;
 
@@ -185,20 +227,32 @@ async function resolveArchiveItem(
   id: string,
   matchTitle: string,
   providerContext: ProviderContext,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  strictTitle = false,
+  expectedYear?: number
 ): Promise<Stream[]> {
   const res = await providerContext.axios.get(`${ARCHIVE}/metadata/${id}`, { timeout: 15000, signal });
   const meta = res.data?.metadata;
   const files: ArchiveFile[] = Array.isArray(res.data?.files) ? res.data.files : [];
-  if (!meta || res.data?.is_dark || meta["access-restricted-item"] === "true") return [];
+  if (
+    !meta ||
+    String(res.data?.is_dark).toLowerCase() === "true" ||
+    String(meta["access-restricted-item"]).toLowerCase() === "true"
+  ) return [];
   if (String(meta.mediatype || res.data?.mediatype || "").toLowerCase() !== "movies") return [];
   if (!hasPublicDomainLicense(meta.licenseurl || res.data?.licenseurl)) return [];
 
   // The upload must name the requested film or episode.
-  if (!words(`${id} ${meta.title || ""}`).includes(words(matchTitle))) return [];
+  if (strictTitle) {
+    if (normalizeArchiveTitle(String(meta.title || "")) !== normalizeArchiveTitle(matchTitle)) return [];
+  } else if (!words(`${id} ${meta.title || ""}`).includes(words(matchTitle))) {
+    return [];
+  }
+  const archiveYear = parseYear(meta.year || meta.date);
+  if (expectedYear && archiveYear && expectedYear !== archiveYear) return [];
 
   const candidates = files
-    .filter((f) => f.name && f.private !== "true" && streamType(f.name) && !/trailer|sample|colou?ri[sz]ed/i.test(f.name))
+    .filter((f) => f.name && String(f.private).toLowerCase() !== "true" && streamType(f.name) && !/trailer|sample|colou?ri[sz]ed/i.test(f.name))
     .map((f) => ({ name: f.name as string, height: Number(f.height) || 0, seconds: toSeconds(f.length) }));
   const longest = Math.max(0, ...candidates.map((v) => v.seconds));
   // Several long files are versions of the film; shorter ones are clips or parts.
@@ -215,7 +269,7 @@ async function resolveArchiveItem(
   if (verified.length === 0 && probeError) throw probeError;
 
   const own: TextTracks = files
-    .filter((f) => f.name && f.private !== "true" && /\.(srt|vtt)$/i.test(f.name))
+    .filter((f) => f.name && String(f.private).toLowerCase() !== "true" && /\.(srt|vtt)$/i.test(f.name))
     .map((f) => ({
       title: f.name as string,
       language: "en",
@@ -251,14 +305,31 @@ export const getStream = async function ({
   const payload = parsePayload(link);
   const isMovie = (payload.type || type) !== "series";
   const entry = (isMovie ? publicDomainMovies : publicDomainSeries).find((e) => e[0] === payload.imdbId);
-  if (!entry) {
+  if (!isMovie && !entry) {
     throw new Error(
       "Cinejoy: no authorized video source for this title. Only public-domain titles can be played; see the Free to Watch row."
     );
   }
 
-  let matchTitle = entry[1];
-  if (!isMovie) {
+  let matchTitle = entry?.[1] || String(payload.title || "").trim();
+  let archiveIds = entry?.[3] || [];
+  let matchYear = entry?.[2] || parseYear(payload.year);
+  if (!entry && isMovie) {
+    if (!matchTitle) {
+      throw new Error(
+        "Cinejoy: no authorized video source for this title. Only public-domain titles can be played; see the Free to Watch row."
+      );
+    }
+    try {
+      archiveIds = await findArchiveItems(matchTitle, providerContext, signal);
+    } catch (error) {
+      throwProviderError("Cinejoy", "Internet Archive search", error);
+    }
+    if (archiveIds.length === 0) {
+      throw new Error("Cinejoy: no authorized video source was found for this movie.");
+    }
+  }
+  if (!isMovie && entry) {
     try {
       const res = await providerContext.axios.get(`${CINEMETA_BASE}/meta/series/${entry[0]}.json`, { timeout: 12000, signal });
       const video = (res.data?.meta?.videos || []).find(
@@ -272,7 +343,9 @@ export const getStream = async function ({
   }
 
   const results = await Promise.allSettled(
-    entry[3].slice(0, 5).map((id) => resolveArchiveItem(id, matchTitle, providerContext, signal))
+    archiveIds
+      .slice(0, 10)
+      .map((id) => resolveArchiveItem(id, matchTitle, providerContext, signal, !entry, matchYear))
   );
   const streams: Stream[] = [];
   for (const r of results) if (r.status === "fulfilled") streams.push(...r.value);

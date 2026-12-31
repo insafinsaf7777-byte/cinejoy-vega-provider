@@ -21,6 +21,8 @@ function makeContext({
   title = "Night of the Living Dead",
   imdbId = "tt0063350",
   fileName = "night-of-the-living-dead.mp4",
+  searchDocs = [],
+  extraFiles = [],
 } = {}) {
   const requests = [];
   return {
@@ -29,6 +31,9 @@ function makeContext({
       axios: {
         get: async (url, config = {}) => {
           requests.push({ url, config });
+          if (url.startsWith("https://archive.org/advancedsearch.php?")) {
+            return { status: 200, headers: {}, data: { response: { docs: searchDocs } } };
+          }
           if (url === `https://archive.org/metadata/${itemId}`) {
             return {
               status: 200,
@@ -42,6 +47,7 @@ function makeContext({
                 files: [
                   { name: fileName, height: "720", length: "1:36:00" },
                   { name: "trailer-sample.mp4", height: "1080", length: "00:02:00" },
+                  ...extraFiles,
                 ],
               },
             };
@@ -56,9 +62,9 @@ function makeContext({
   };
 }
 
-async function resolveWith(context, imdbId = "tt0063350") {
+async function resolveWith(context, imdbId = "tt0063350", title) {
   return getStream({
-    link: JSON.stringify({ imdbId, type: "movie" }),
+    link: JSON.stringify({ imdbId, type: "movie", ...(title ? { title } : {}) }),
     type: "movie",
     providerContext: context.providerContext,
   });
@@ -96,6 +102,38 @@ test("resolver returns only an explicitly public-domain item with verified range
   assert.equal(probe.config.responseType, "arraybuffer");
 });
 
+test("resolver extracts IMDb IDs from Vega metadata URLs as well as JSON payloads", async () => {
+  const context = makeContext({
+    license: "https://creativecommons.org/publicdomain/mark/1.0/",
+    rangeResponse: {
+      status: 206,
+      headers: { "content-range": "bytes 0-15/1000000", "content-type": "video/mp4" },
+      data: makeMp4Bytes(),
+    },
+  });
+  const streams = await getStream({
+    link: "https://v3-cinemeta.strem.io/meta/movie/tt0063350.json",
+    type: "movie",
+    providerContext: context.providerContext,
+  });
+  assert.equal(streams.length, 1);
+});
+
+test("resolver accepts a listed HLS playlist only when its response is a real playlist", async () => {
+  const context = makeContext({
+    license: "https://creativecommons.org/publicdomain/zero/1.0/",
+    fileName: "night-of-the-living-dead.m3u8",
+    rangeResponse: {
+      status: 200,
+      headers: { "content-type": "application/vnd.apple.mpegurl" },
+      data: Buffer.from("#EXTM3U\n#EXT-X-VERSION:3\n"),
+    },
+  });
+  const streams = await resolveWith(context);
+  assert.equal(streams.length, 1);
+  assert.equal(streams[0].type, "m3u8");
+});
+
 test("Night of the Living Dead and Charade resolve only against their mapped Archive items", async () => {
   const films = [
     {
@@ -125,6 +163,41 @@ test("Night of the Living Dead and Charade resolve only against their mapped Arc
     assert.equal(streams.length, 1, film.title);
     assert.equal(streams[0].link, `https://archive.org/download/${film.itemId}/${film.fileName}`);
   }
+});
+
+test("unknown public-domain movie IDs use official Archive search then verify the item", async () => {
+  const context = makeContext({
+    license: "https://creativecommons.org/publicdomain/mark/1.0/",
+    itemId: "unlisted-licensed-title",
+    title: "An Unlisted Licensed Movie (1930)",
+    fileName: "unlisted-licensed-title.mp4",
+    searchDocs: [{ identifier: "unlisted-licensed-title" }],
+    rangeResponse: {
+      status: 206,
+      headers: { "content-range": "bytes 0-15/1000000", "content-type": "video/mp4" },
+      data: makeMp4Bytes(),
+    },
+  });
+  const streams = await resolveWith(context, "tt0099999", "An Unlisted Licensed Movie");
+  assert.equal(streams.length, 1);
+  assert.equal(streams[0].link, "https://archive.org/download/unlisted-licensed-title/unlisted-licensed-title.mp4");
+  assert.ok(context.requests.some((request) => request.url.startsWith("https://archive.org/advancedsearch.php?")));
+});
+
+test("dynamic Archive search results with a different title are refused", async () => {
+  const context = makeContext({
+    license: "https://creativecommons.org/publicdomain/mark/1.0/",
+    itemId: "wrong-movie",
+    title: "A Different Movie",
+    searchDocs: [{ identifier: "wrong-movie" }],
+    rangeResponse: {
+      status: 206,
+      headers: { "content-range": "bytes 0-15/1000000", "content-type": "video/mp4" },
+      data: makeMp4Bytes(),
+    },
+  });
+  await assert.rejects(resolveWith(context, "tt0099999", "An Unlisted Licensed Movie"), /public-domain copy.*not available/i);
+  assert.equal(context.requests.some((request) => request.config.headers?.Range), false);
 });
 
 test("resolver refuses items without an explicit Public Domain Mark or CC0 license", async () => {
@@ -178,4 +251,22 @@ test("resolver refuses non-movie Archive items even when title and license match
   });
   await assert.rejects(resolveWith(context), /public-domain copy.*not available/i);
   assert.equal(context.requests.some((request) => request.config.headers?.Range), false);
+});
+
+test("resolver does not expose private Archive files", async () => {
+  const context = makeContext({
+    license: "https://creativecommons.org/publicdomain/mark/1.0/",
+    extraFiles: [
+      { name: "private-copy.mp4", height: "1080", length: "1:36:00", private: true },
+    ],
+    rangeResponse: {
+      status: 206,
+      headers: { "content-range": "bytes 0-15/1000000", "content-type": "video/mp4" },
+      data: makeMp4Bytes(),
+    },
+  });
+  const streams = await resolveWith(context);
+  assert.equal(streams.length, 1);
+  assert.match(streams[0].link, /night-of-the-living-dead\.mp4$/);
+  assert.equal(context.requests.some((request) => request.url.includes("private-copy.mp4")), false);
 });

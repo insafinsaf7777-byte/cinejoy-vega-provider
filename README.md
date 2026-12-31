@@ -6,8 +6,11 @@ Catalog, search and metadata provider for the Vega app, with the original Cinejo
 status, which can differ by country. Before returning a source, the provider checks the Archive item's official
 metadata for movie media type and a Public Domain Mark or CC0 license, then probes the listed media URL and validates
 the response as an MP4 byte range or an HLS playlist. A title in the curated list is only a candidate; an item with
-missing/mismatched rights metadata or unavailable media is not returned as playable. Other titles show
-"no authorized video source". Refresh the candidate list with `npm run update:public-domain`.
+missing/mismatched rights metadata or unavailable media is not returned as playable. For movie IDs outside the
+curated list, it can search the official Internet Archive Advanced Search using the supplied title, but still requires
+an exact title match, explicit Archive rights metadata, and a valid media response before returning the Archive
+item's own URL. Other titles show "no authorized video source". Refresh the curated candidates with
+`npm run update:public-domain`.
 
 ## Structure
 
